@@ -12,6 +12,7 @@ OUT="$ROOT/android/ScanDoc.apk"
 rm -rf "$BUILD" "$APP/src/main/assets/public"
 mkdir -p "$BUILD/res" "$BUILD/gen" "$BUILD/obj" "$BUILD/dex" "$APP/src/main/assets/public"
 cp -a "$ROOT/public/." "$APP/src/main/assets/public/"
+rm -f "$APP/src/main/assets/public/ScanDoc.apk"
 
 "$BT/aapt2" compile --dir "$APP/src/main/res" -o "$BUILD/res/compiled.zip"
 

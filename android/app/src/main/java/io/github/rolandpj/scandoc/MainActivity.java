@@ -216,7 +216,7 @@ public class MainActivity extends Activity {
                     ContentValues cv = new ContentValues();
                     cv.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
                     cv.put(MediaStore.Images.Media.MIME_TYPE, mime);
-                    cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ScanDoc");
+                    cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/ScanDoc");
                     cv.put(MediaStore.Images.Media.IS_PENDING, 1);
 
                     Uri uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
@@ -237,7 +237,7 @@ public class MainActivity extends Activity {
                     return "pending_permission";
                 }
 
-                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "ScanDoc");
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "ScanDoc");
                 if (!dir.exists() && !dir.mkdirs()) return "error:mkdir_failed";
                 File outFile = uniqueFile(dir, safeName);
                 try (FileOutputStream out = new FileOutputStream(outFile)) {
