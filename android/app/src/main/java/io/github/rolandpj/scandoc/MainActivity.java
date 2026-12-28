@@ -37,6 +37,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + HOST + "/assets/public/index.html";
@@ -89,7 +92,12 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
+                String host = request.getUrl().getHost();
                 if (url.startsWith("https://" + HOST + "/")) return false;
+                if (host != null && (host.equals("login.microsoftonline.com") || host.equals("login.live.com")
+                    || host.equals("account.live.com") || host.endsWith(".msauth.net") || host.endsWith(".msftauth.net"))) {
+                    return false;
+                }
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
                 } catch (Exception ignored) { }
@@ -313,6 +321,45 @@ public class MainActivity extends Activity {
                 Intent intent = new Intent(Intent.ACTION_SEND);
                 intent.setType(mime);
                 intent.putExtra(Intent.EXTRA_STREAM, uri);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> startActivity(Intent.createChooser(intent, null)));
+                return "ok";
+            } catch (Exception e) {
+                return "error:" + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String shareFiles(String jsonFiles) {
+            try {
+                JSONArray arr = new JSONArray(jsonFiles);
+                if (arr.length() == 0) return "error:empty";
+                File dir = new File(getCacheDir(), "share");
+                if (!dir.exists() && !dir.mkdirs()) return "error:mkdir_failed";
+                ArrayList<Uri> uris = new ArrayList<>(arr.length());
+                String commonMime = null;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject obj = arr.getJSONObject(i);
+                    byte[] bytes = Base64.decode(obj.getString("base64"), Base64.DEFAULT);
+                    String safeName = sanitizeName(obj.optString("name", "ScanDoc_" + (i + 1) + ".jpg"), "ScanDoc.jpg");
+                    String mime = obj.optString("type", "image/jpeg");
+                    if (commonMime == null) commonMime = mime;
+                    else if (!commonMime.equals(mime)) commonMime = "image/*";
+                    File outFile = new File(dir, safeName);
+                    try (FileOutputStream out = new FileOutputStream(outFile)) {
+                        out.write(bytes);
+                    }
+                    uris.add(Uri.parse("content://" + ShareProvider.AUTHORITY + "/share/" + Uri.encode(safeName)));
+                }
+                Intent intent;
+                if (uris.size() == 1) {
+                    intent = new Intent(Intent.ACTION_SEND);
+                    intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                } else {
+                    intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                }
+                intent.setType(commonMime != null ? commonMime : "image/*");
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 runOnUiThread(() -> startActivity(Intent.createChooser(intent, null)));
                 return "ok";

@@ -66,17 +66,18 @@
     target: "off", consent: false, secretOk: false,
     webdav: { url: "", folder: "ScanDoc/{YYYY}", user: "", pass: "", conflict: "rename", photos: false },
     http: { url: "", method: "POST", auth: "none", user: "", pass: "", token: "", body: "form", field: "file", fields: "", json: JSON_DEF, headers: "", photos: false },
+    onedrive: { clientId: "", folder: "ScanDoc/{YYYY}", conflict: "rename", photos: false, account: "", accessToken: "", refreshToken: "", expiresAt: 0 },
   };
-  const SECRETS = { webdav: ["pass"], http: ["pass", "token", "headers", "fields", "json"] };
+  const SECRETS = { webdav: ["pass"], http: ["pass", "token", "headers", "fields", "json"], onedrive: ["accessToken", "refreshToken"] };
   const PLAIN_V1 = ["headers", "fields", "json"]; // not encrypted up to 1.1.2 (settings without v)
   function load() {
     const c = window.Store.get("upload", null) || {};
-    return { ...DEF, ...c, webdav: { ...DEF.webdav, ...(c.webdav || {}) }, http: { ...DEF.http, ...(c.http || {}) } };
+    return { ...DEF, ...c, webdav: { ...DEF.webdav, ...(c.webdav || {}) }, http: { ...DEF.http, ...(c.http || {}) }, onedrive: { ...DEF.onedrive, ...(c.onedrive || {}) } };
   }
   // the settings with their secrets readable; lost(k, f): called for one
   // that cannot be read (else it throws)
   async function unlocked(c, only, lost) {
-    const out = { ...c, webdav: { ...c.webdav }, http: { ...c.http } };
+    const out = { ...c, webdav: { ...c.webdav }, http: { ...c.http }, onedrive: { ...c.onedrive } };
     for (const k of only) for (const f of SECRETS[k]) {
       if (!c.v && PLAIN_V1.includes(f)) continue;
       try { out[k][f] = await unseal(c[k][f]); } catch (e) { if (!lost) throw e; out[k][f] = ""; lost(k, f); }
@@ -92,7 +93,12 @@
     if (JSON.stringify(window.Store.get("upload", null)) === JSON.stringify(old)) window.Store.set("upload", { ...old, http, v: 2 });
   }
   migrate().catch(() => { /* next time */ });
-  const active = () => { const c = load(); return c.consent && (c.target === "webdav" || c.target === "http") && !!c[c.target].url; };
+  const active = () => {
+    const c = load();
+    if (!c.consent) return false;
+    if (c.target === "onedrive") return !!(c.onedrive.clientId && (c.onedrive.refreshToken || c.onedrive.accessToken));
+    return (c.target === "webdav" || c.target === "http") && !!c[c.target].url;
+  };
   const host = (u) => { try { return new URL(u).host; } catch { return u; } };
 
   // {YYYY} {MM} {DD} {hh} {mm} and {name} (the file name without .pdf)
@@ -243,6 +249,168 @@
     if (!ok2xx(r)) throw failure(t, r);
     return host(c.url) + " · " + r.status;
   }
+  // ------------------------------------------------------------ OneDrive (OAuth 2.0 PKCE + Graph)
+  const OD_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+  const OD_TOKEN = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+  const OD_SCOPE = "Files.ReadWrite offline_access User.Read";
+  const OD_GRAPH = "https://graph.microsoft.com/v1.0";
+  const b64url = (u8) => b64(u8).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const odRedirect = () => location.origin + location.pathname;
+  async function startOdAuth(c) {
+    const verBytes = crypto.getRandomValues(new Uint8Array(32));
+    const stBytes = crypto.getRandomValues(new Uint8Array(16));
+    const verifier = b64url(verBytes), state = b64url(stBytes);
+    const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    const redirectUri = odRedirect();
+    sessionStorage.setItem("scandoc.od_auth", JSON.stringify({
+      state, verifier, redirectUri,
+      clientId: c.onedrive.clientId.trim(),
+      folder: c.onedrive.folder,
+      conflict: c.onedrive.conflict,
+      photos: !!c.onedrive.photos,
+    }));
+    const q = new URLSearchParams({
+      client_id: c.onedrive.clientId.trim(),
+      response_type: "code",
+      redirect_uri: redirectUri,
+      response_mode: "query",
+      scope: OD_SCOPE,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state,
+    });
+    location.href = OD_AUTH + "?" + q.toString();
+  }
+  async function odTokenReq(params) {
+    const body = new URLSearchParams(params).toString();
+    const r = await request("POST", OD_TOKEN, { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body, timeout: 30000 });
+    let data = null;
+    try { data = JSON.parse(r.text || "{}"); } catch { data = {}; }
+    if (!ok2xx(r) || !data.access_token) throw new Error(data.error_description || data.error || ("HTTP " + r.status));
+    return data;
+  }
+  async function finishAuth(t) {
+    const raw = sessionStorage.getItem("scandoc.od_auth");
+    if (!raw || !location.search) return null;
+    const p = new URLSearchParams(location.search);
+    const code = p.get("code"), state = p.get("state"), err = p.get("error");
+    if (!code && !err) return null;
+    let saved;
+    try { saved = JSON.parse(raw); } catch { return null; }
+    if (state !== saved.state) return null;
+    sessionStorage.removeItem("scandoc.od_auth");
+    if (err) return { err: p.get("error_description") || err };
+    try {
+      const tok = await odTokenReq({
+        client_id: saved.clientId,
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: saved.redirectUri,
+        code_verifier: saved.verifier,
+        scope: OD_SCOPE,
+      });
+      let account = "OneDrive";
+      try {
+        const me = await request("GET", OD_GRAPH + "/me", { headers: { Authorization: "Bearer " + tok.access_token }, timeout: 15000 });
+        if (ok2xx(me)) {
+          const info = JSON.parse(me.text || "{}");
+          account = info.userPrincipalName || info.mail || info.displayName || account;
+        }
+      } catch { /* optional */ }
+      const cur = load();
+      cur.target = "onedrive";
+      cur.consent = true;
+      cur.secretOk = true;
+      cur.v = 2;
+      cur.onedrive = {
+        ...cur.onedrive,
+        clientId: saved.clientId,
+        folder: saved.folder,
+        conflict: saved.conflict,
+        photos: saved.photos,
+        account,
+        accessToken: await seal(tok.access_token),
+        refreshToken: await seal(tok.refresh_token || ""),
+        expiresAt: Date.now() + (tok.expires_in || 3600) * 1000,
+      };
+      window.Store.set("upload", cur);
+      return { ok: true, name: account };
+    } catch (e) {
+      return { err: e.message || String(e) };
+    }
+  }
+  async function ensureOdToken(t, stored, c) {
+    if (c.accessToken && Date.now() < (c.expiresAt || 0) - 60000) return c.accessToken;
+    if (!c.refreshToken) throw new Error(t("odTokenExpired"));
+    const tok = await odTokenReq({
+      client_id: c.clientId.trim(),
+      grant_type: "refresh_token",
+      refresh_token: c.refreshToken,
+      scope: OD_SCOPE,
+    });
+    c.accessToken = tok.access_token;
+    if (tok.refresh_token) c.refreshToken = tok.refresh_token;
+    c.expiresAt = Date.now() + (tok.expires_in || 3600) * 1000;
+    const next = { ...stored, v: 2, onedrive: { ...stored.onedrive, accessToken: await seal(c.accessToken), refreshToken: await seal(c.refreshToken), expiresAt: c.expiresAt } };
+    window.Store.set("upload", next);
+    return c.accessToken;
+  }
+  async function odPutFile(t, token, relPath, blob, conflict, progress) {
+    const behavior = conflict === "rename" ? "rename" : "replace";
+    const encoded = relPath.split("/").map(encodeURIComponent).join("/");
+    if (blob.size <= 4 * 1024 * 1024) {
+      const url = OD_GRAPH + "/me/drive/root:/" + encoded + ":/content?@microsoft.graph.conflictBehavior=" + behavior;
+      const r = await request("PUT", url, { headers: { Authorization: "Bearer " + token, "Content-Type": blob.type || "application/octet-stream" }, body: blob, progress, again: behavior === "replace" });
+      if (!ok2xx(r)) throw failure(t, r);
+      try { const j = JSON.parse(r.text || "{}"); if (j.name) return j.name; } catch { /* */ }
+      return relPath.split("/").pop();
+    }
+    const sessUrl = OD_GRAPH + "/me/drive/root:/" + encoded + ":/createUploadSession";
+    const sr = await request("POST", sessUrl, {
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": behavior } }),
+      timeout: 30000,
+    });
+    if (!ok2xx(sr)) throw failure(t, sr);
+    const uploadUrl = JSON.parse(sr.text).uploadUrl;
+    const CHUNK = 3276800; // 10 * 320 KiB
+    let off = 0, lastRes = null;
+    while (off < blob.size) {
+      const end = Math.min(blob.size, off + CHUNK);
+      const chunk = blob.slice(off, end);
+      const r = await request("PUT", uploadUrl, {
+        headers: { "Content-Range": "bytes " + off + "-" + (end - 1) + "/" + blob.size },
+        body: chunk,
+        progress: (x) => progress((off + x * (end - off)) / blob.size),
+        again: true,
+      });
+      if (!(ok2xx(r) || r.status === 202)) throw failure(t, r);
+      lastRes = r;
+      off = end;
+    }
+    try { const j = JSON.parse((lastRes && lastRes.text) || "{}"); if (j.name) return j.name; } catch { /* */ }
+    return relPath.split("/").pop();
+  }
+  async function viaOnedrive(t, stored, c, pdf, photos, progress, sent) {
+    const token = await ensureOdToken(t, stored, c);
+    const name = pdf.name.replace(/\.pdf$/i, "");
+    const segs = fill(c.folder, name).split("/").map((x) => x.trim()).filter((x) => x && x !== "." && x !== "..");
+    const folderPath = segs.join("/");
+    const total = pdf.size + photos.reduce((s, f) => s + f.size, 0) || 1;
+    let done = 0;
+    const part = (f) => (x) => progress((done + x * f.size) / total);
+    const once = async (f) => {
+      const rel = folderPath ? folderPath + "/" + f.name : f.name;
+      if (!sent.has(rel)) sent.set(rel, await odPutFile(t, token, rel, f, c.conflict, part(f)));
+      done += f.size;
+      return sent.get(rel);
+    };
+    const saved = await once(pdf);
+    for (const f of photos) await once(f);
+    sent.clear();
+    return "OneDrive · " + (folderPath ? folderPath + "/" : "") + saved;
+  }
+
   // the PDF (and, if set, the photos) to the server; resolves to where it went
   // sent: a Map kept by the caller over a second try
   async function upload(t, pdf, photos, progress = () => {}, sent = new Map()) {
@@ -250,6 +418,7 @@
     const stored = load(), k = stored.target;
     let c;
     try { c = (await unlocked(stored, [k]))[k]; } catch (e) { throw e.message === LOST ? new Error(t("errSecret")) : e; }
+    if (k === "onedrive") return viaOnedrive(t, stored, c, pdf, photos, progress, sent);
     return k === "webdav" ? viaWebdav(t, c, pdf, photos, progress, sent) : viaHttp(t, c, pdf, photos, progress);
   }
   // the smallest valid PDF: one empty page (for "Send test file")
@@ -271,7 +440,7 @@
     // the secrets as typed (shown as dots); stored sealed. One that cannot be
     // read is asked for again and stays as it is until typed anew
     const stored = load(), lost = [];
-    const c = await unlocked(stored, ["webdav", "http"], (k, f) => lost.push([k, f]));
+    const c = await unlocked(stored, ["webdav", "http", "onedrive"], (k, f) => lost.push([k, f]));
     const seg = (label, value, opts, on) => h("div", { class: "seg wide", role: "radiogroup", "aria-label": label },
       ...opts.map(([v, text]) => {
         const b = h("button", { type: "button", role: "radio", "aria-checked": String(v === value), class: v === value ? "on" : "", text,
@@ -361,6 +530,30 @@
     const fieldParts = { form: [field(t("upField"), text(q, "field")), toggle(t("upPhotos"), t("upPhotosHttp"), q, "photos")],
       json: [toggle(t("upPhotos"), t("upPhotosJson"), q, "photos", tplPhotos), field(t("upJson"), tpl), tplChips, tplErr, tplNote, h("small", { class: "muted", text: t("upJsonHint") }), imgHint] };
 
+    // OneDrive
+    const od = c.onedrive;
+    const odFolder = text(od, "folder");
+    const odStatus = h("p", { class: "uptest muted" });
+    const odConnBtn = h("button", { class: "btn tonal", type: "button", onclick: () => {
+      if (!od.clientId.trim()) { note.textContent = t("odNeedClientId"); note.hidden = false; return; }
+      note.hidden = true;
+      startOdAuth(c);
+    } }, icon("upload"), h("span", { text: t("odConnect") }));
+    const odDisBtn = h("button", { class: "btn", type: "button", text: t("odDisconnect"), onclick: () => {
+      od.accessToken = od.refreshToken = od.account = "";
+      od.expiresAt = 0;
+      paint();
+    } });
+    const odBox = h("div", { class: "upform" },
+      field(t("odClientId"), text(od, "clientId", { placeholder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" }), t("odClientHint", { redirect: odRedirect() })),
+      odStatus,
+      h("div", { class: "row2" }, odConnBtn, odDisBtn),
+      field(t("upFolder"), odFolder),
+      chips(odFolder, od, "folder", [[t("tokYear"), "{YYYY}"], [t("tokMonth"), "{MM}"], [t("tokDay"), "{DD}"]]),
+      h("small", { class: "muted", text: t("odFolderHint") }),
+      h("div", { class: "upfield" }, h("span", { class: "setlabel", text: t("upConflict") }), seg(t("upConflict"), od.conflict, [["rename", t("upRename")], ["overwrite", t("upOverwrite")]], (v) => { od.conflict = v; })),
+      toggle(t("upPhotos"), t("upPhotosOd"), od, "photos"));
+
     const consent = check(t("upConsent"), c.consent, (v) => { c.consent = v; });
     const secretOk = check(t("upSecret"), c.secretOk, (v) => { c.secretOk = v; });
     const note = h("p", { class: "msg err", hidden: true });
@@ -372,6 +565,10 @@
       const on = c.target !== "off";
       davBox.hidden = c.target !== "webdav";
       httpBox.hidden = c.target !== "http";
+      odBox.hidden = c.target !== "onedrive";
+      const odOk = !!(od.refreshToken || od.accessToken);
+      odStatus.textContent = odOk ? t("odConnectedAs", { name: od.account || "OneDrive" }) : t("odNotConnected");
+      odDisBtn.hidden = !odOk;
       authBox.replaceChildren(...(authParts[q.auth] || []));
       if (q.body === "json") tplPhotos();
       for (const x of [fieldParts.form[1], fieldParts.json[0]]) x.querySelector("input").checked = !!q.photos; // one and the same choice
@@ -379,16 +576,24 @@
       fieldsBox.hidden = q.body !== "form";
       consent.hidden = !on;
       secretOk.hidden = !hasSecret();
-      testBtn.hidden = cors.hidden = !on;
+      testBtn.hidden = !on;
+      cors.hidden = !on || c.target === "onedrive";
       testBtn.lastChild.textContent = t(c.target === "http" ? "upTestHttp" : "upTest");
     }
     async function test() {
       const k = c.target;
       result.hidden = false; result.classList.remove("err"); result.textContent = t("upTesting");
-      if (!/^https:\/\//i.test(c[k].url.trim())) { result.textContent = t("upNeedHttps"); result.classList.add("err"); return; }
+      if (k !== "onedrive" && !/^https:\/\//i.test(c[k].url.trim())) { result.textContent = t("upNeedHttps"); result.classList.add("err"); return; }
       try {
         const plain = c[k]; // with the secrets as typed
-        if (k === "webdav") {
+        if (k === "onedrive") {
+          if (!plain.clientId.trim()) throw new Error(t("odNeedClientId"));
+          if (!(plain.refreshToken || plain.accessToken)) throw new Error(t("odNeedConnect"));
+          const tok = await ensureOdToken(t, stored, plain);
+          const r = await request("GET", OD_GRAPH + "/me/drive", { headers: { Authorization: "Bearer " + tok }, timeout: 20000 });
+          if (!ok2xx(r)) throw failure(t, r);
+          result.textContent = t("upTestOk");
+        } else if (k === "webdav") {
           const r = await request("PROPFIND", davBase(plain), { headers: { ...davAuth(plain), Depth: "0" }, timeout: 20000, again: true });
           if (!(ok2xx(r) || r.status === 207)) throw failure(t, r);
           result.textContent = t("upTestOk");
@@ -402,14 +607,16 @@
     }
     const body = h("div", { class: "upsheet" },
       h("p", { class: "muted", text: t("upIntro") }),
-      seg(t("upTitle"), c.target, [["off", t("upOff")], ["webdav", "WebDAV"], ["http", "HTTP"]], (v) => { c.target = v; note.hidden = true; result.hidden = true; paint(); }),
-      davBox, httpBox, consent, secretOk, note, testBtn, result, cors);
+      seg(t("upTitle"), c.target, [["off", t("upOff")], ["webdav", "WebDAV"], ["http", "HTTP"], ["onedrive", "OneDrive"]], (v) => { c.target = v; note.hidden = true; result.hidden = true; paint(); }),
+      davBox, httpBox, odBox, consent, secretOk, note, testBtn, result, cors);
     paint();
     if (lost.length) { note.textContent = t("errSecret"); note.hidden = false; }
     const valid = () => {
       if (c.target === "off") return true;
-      const why = !/^https:\/\//i.test(c[c.target].url.trim()) ? t("upNeedHttps")
-        : c.target === "http" && q.body === "json" && !tplCheck() ? t("upJsonBad", { error: jsonError(q.json) }) : !c.consent || (hasSecret() && !c.secretOk) ? t("upNeedConsent") : "";
+      const why = c.target === "onedrive"
+        ? (!od.clientId.trim() ? t("odNeedClientId") : !(od.refreshToken || od.accessToken) ? t("odNeedConnect") : !c.consent || (hasSecret() && !c.secretOk) ? t("upNeedConsent") : "")
+        : (!/^https:\/\//i.test(c[c.target].url.trim()) ? t("upNeedHttps")
+          : c.target === "http" && q.body === "json" && !tplCheck() ? t("upJsonBad", { error: jsonError(q.json) }) : !c.consent || (hasSecret() && !c.secretOk) ? t("upNeedConsent") : "");
       note.textContent = why; note.hidden = !why;
       if (why) note.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return !why;
@@ -417,17 +624,17 @@
     const v = await modal({ title: t("upTitle"), body, size: "l", wide: true, buttons: [{ label: t("upSave"), kind: "primary", value: true, icon: "check", validate: valid }] });
     if (!v) return false;
     if (!hasSecret()) c.secretOk = false;
-    for (const k of ["webdav", "http"]) for (const f of SECRETS[k]) c[k][f] = !c[k][f] && lost.some(([a, b]) => a === k && b === f) ? stored[k][f] : await seal(c[k][f]);
+    for (const k of ["webdav", "http", "onedrive"]) for (const f of SECRETS[k]) c[k][f] = !c[k][f] && lost.some(([a, b]) => a === k && b === f) ? stored[k][f] : await seal(c[k][f]);
     c.v = 2;
     window.Store.set("upload", c);
     return true;
   }
 
   window.Upload = {
-    active,
+    active, finishAuth,
     photos: () => { const c = load(); return active() && !!c[c.target].photos && !(c.target === "http" && c.http.body === "file"); },
     // for the settings row: "Off" or "WebDAV · cloud.example.com"
-    label: (t) => { const c = load(); return active() ? (c.target === "webdav" ? "WebDAV" : "HTTP") + " · " + host(c[c.target].url) : t("upOff"); },
+    label: (t) => { const c = load(); return active() ? (c.target === "onedrive" ? "OneDrive · " + (c.onedrive.account || "OneDrive") : (c.target === "webdav" ? "WebDAV" : "HTTP") + " · " + host(c[c.target].url)) : t("upOff"); },
     upload, edit,
   };
 })();

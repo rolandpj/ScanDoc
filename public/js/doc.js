@@ -234,6 +234,17 @@
     await saveFiles(files, docName() + ".zip");
     if (files.length) toast(t(window.ScanDocAndroid ? "gallerySaved" : "imagesSaved", { n: files.length }), "ok");
   }
+  async function shareImagesDirect() {
+    if (!Doc.pages.length) return;
+    const files = [];
+    try {
+      for (let i = 0; i < Doc.pages.length; i++) {
+        busy(true, t("imagesMaking"), { progress: i / Doc.pages.length });
+        files.push(await pageFile(Doc.pages[i], i));
+      }
+    } finally { busy(false); }
+    await App.shareFilesList(files, docName());
+  }
   function urls(p) {
     for (const u of [p.view, p.thumb, p.full]) if (u) URL.revokeObjectURL(u);
     p.full = p.fullFor = p.fullBlob = null;
@@ -318,6 +329,6 @@
   Object.assign(App, {
     bitmap, Doc, renderPage, urls, storePage, saveDoc, clearDoc, pageFile, photoFiles, pageText, docName, stdName,
     sharpView, Ocr, Making, pagesMade, ocrStart, ocrPending, dropText, readAgain, lastNo, docExported,
-    pagesAsImages, saveImagesDirect, saveFiles, newId, Shot, keepShot, cleanName, fillName, NAME_DEF, storeAll,
+    pagesAsImages, saveImagesDirect, shareImagesDirect, saveFiles, newId, Shot, keepShot, cleanName, fillName, NAME_DEF, storeAll,
   });
 })();

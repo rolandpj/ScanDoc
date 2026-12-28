@@ -583,6 +583,26 @@
     }
     return res;
   }
+  async function shareFilesList(files, title) {
+    files = files.filter(Boolean);
+    if (!files.length) return;
+    if (window.ScanDocAndroid && window.ScanDocAndroid.shareFiles) {
+      try {
+        const list = await Promise.all(files.map(async (f) => ({ base64: await blobToB64(f), name: f.name, type: f.type || "image/jpeg" })));
+        const res = window.ScanDocAndroid.shareFiles(JSON.stringify(list));
+        if (res === "ok") return;
+      } catch { /* fallback */ }
+    }
+    try {
+      if (navigator.canShare && navigator.canShare({ files })) {
+        await navigator.share({ files, title: title || docName() });
+        return;
+      }
+    } catch (e) { if (e && e.name === "AbortError") return; }
+    if (await modal({ title: t("share"), body: h("p", { text: t("noShareImages") }), buttons: [{ label: t("save"), icon: "download", kind: "primary", value: true }] })) {
+      await App.saveFiles(files, docName() + ".zip");
+    }
+  }
   // to the user's own server (Settings → Upload), instead of saving
   async function uploadPdf(r, done = new Set()) {
     if (!Doc.pages.length) return;
@@ -1197,9 +1217,12 @@
     const want = sessionStorage.getItem("scandoc.view");
     sessionStorage.removeItem("scandoc.view");
     if (want === "pages" && Doc.pages.length) pages();
+    const odAuth = location.search && Upload.finishAuth ? await Upload.finishAuth(t) : null;
     // start parameters (manifest: ?source=pwa, shortcuts: ?profile=…): the
     // address stays clean; a profile opens the camera
     if (location.search) history.replaceState(null, "", location.pathname);
+    if (odAuth && odAuth.ok) toast(t("odConnectedToast", { name: odAuth.name }), "ok");
+    else if (odAuth && odAuth.err) toast(t("odAuthFailed", { error: odAuth.err }), "err", 7000);
     if (PROFILE && !Shot.left) camera();
     // quick start: straight into the camera (not with a document in progress
     // or when the app was opened for something else)
@@ -1218,6 +1241,6 @@
 
   Object.assign(App, {
     reloadIfIdle, makePdf, outsReady, buildPdf, counted, showPdf, shareText, copy, openPdf, printPdf, printDoc, uploadFile, pdfReady, pdfGuess, pdfSoon, pdfDrop, canShare, shareFile, download, pickInput, camInput, addPage, paintHome, size, settings,
-    sharePdf, uploadPdf, savePdf, discardDoc, previewPdf, dropTarget, blobToB64,
+    sharePdf, uploadPdf, savePdf, discardDoc, previewPdf, dropTarget, blobToB64, shareFilesList,
   });
 })();
