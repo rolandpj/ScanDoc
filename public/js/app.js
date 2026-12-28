@@ -17,7 +17,8 @@
   const VERSION = "1.5.0";
 
   // ------------------------------------------------------------ PDF, save, share
-  const canShare = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["%PDF-"], "a.pdf", { type: "application/pdf" })] })); } catch { return false; } };
+  const blobToB64 = (blob) => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => fail(r.error); r.readAsDataURL(blob); });
+  const canShare = () => { if (window.ScanDocAndroid && window.ScanDocAndroid.shareFile) return true; try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["%PDF-"], "a.pdf", { type: "application/pdf" })] })); } catch { return false; } };
   // the pages as they go into the PDF; with text recognition on it waits for
   // those still being read (with the progress, and a way out: null)
   async function outsReady(quiet, only) {
@@ -488,6 +489,13 @@
     pdfInput.click();
   }
   function download(blob, name) {
+    if (window.ScanDocAndroid && window.ScanDocAndroid.saveToDownloads) {
+      blobToB64(blob).then((b64) => {
+        const res = window.ScanDocAndroid.saveToDownloads(b64, name, blob.type || "application/octet-stream");
+        if (res && res !== "ok" && res !== "pending_permission") toast(t("pdfFailed") + " " + res, "err", 5000);
+      }).catch(() => {});
+      return;
+    }
     const a = h("a", { href: URL.createObjectURL(blob), download: name, hidden: true });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -557,6 +565,12 @@
   }
   // the share sheet with a PDF: "ok", the error's name, or null (not wanted after all)
   async function shareFile(f) {
+    if (window.ScanDocAndroid && window.ScanDocAndroid.shareFile) {
+      try {
+        const res = window.ScanDocAndroid.shareFile(await blobToB64(f), f.name, f.type || "application/pdf");
+        return res === "ok" ? "ok" : "Error";
+      } catch { return "Error"; }
+    }
     const data = { files: [f], title: f.name.replace(/\.pdf$/i, "") };
     const go = async () => {
       try { await navigator.share(data); return "ok"; } catch (e) { return e.name; }
@@ -1204,6 +1218,6 @@
 
   Object.assign(App, {
     reloadIfIdle, makePdf, outsReady, buildPdf, counted, showPdf, shareText, copy, openPdf, printPdf, printDoc, uploadFile, pdfReady, pdfGuess, pdfSoon, pdfDrop, canShare, shareFile, download, pickInput, camInput, addPage, paintHome, size, settings,
-    sharePdf, uploadPdf, savePdf, discardDoc, previewPdf, dropTarget,
+    sharePdf, uploadPdf, savePdf, discardDoc, previewPdf, dropTarget, blobToB64,
   });
 })();

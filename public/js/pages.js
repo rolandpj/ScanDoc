@@ -321,7 +321,14 @@
     // picture (as it looks, every pixel); saved, also on a phone
     const picBtn = h("button", { class: "pgsave", type: "button", title: t("savePage"), "aria-label": t("savePage"), "aria-haspopup": "menu", "aria-expanded": "false", onclick: (ev) => {
       ev.stopPropagation();
-      menu(picBtn, t("savePage"), [["doc", t("asPdf"), pageAsPdf], ["picture", t("asImage"), async () => { const p = cur(), f = p && await pageFile(p, Doc.cur); if (f) App.download(f, f.name); }]]);
+      menu(picBtn, t("savePage"), [["doc", t("asPdf"), pageAsPdf], ["picture", t("asImage"), async () => {
+        const p = cur(), f = p && await pageFile(p, Doc.cur);
+        if (!f) return;
+        if (window.ScanDocAndroid && window.ScanDocAndroid.saveToGallery) {
+          const res = window.ScanDocAndroid.saveToGallery(await App.blobToB64(f), f.name, f.type);
+          if (res === "ok") toast(t("gallerySaved", { n: 1 }), "ok");
+        } else App.download(f, f.name);
+      }]]);
     } }, icon("download"));
     async function pageAsPdf() {
       const p = cur(), name = docName() + "_" + String(Doc.cur + 1).padStart(2, "0") + ".pdf";
@@ -982,7 +989,8 @@
       h("div", { class: "pgtools" }, tools, look),
       h("div", { class: "stripwrap" }, strip, sortHint),
       h("div", { class: "bottom" }, h("div", { class: "inforow" }, info, h("div", { class: "pdflinks" }, h("button", { class: "linkbtn small", type: "button", onclick: App.previewPdf }, icon("eye"), h("span", { text: t("preview") })),
-        h("button", { class: "linkbtn small", type: "button", onclick: App.printDoc }, icon("print"), h("span", { text: t("print") })))),
+        h("button", { class: "linkbtn small", type: "button", onclick: App.printDoc }, icon("print"), h("span", { text: t("print") })),
+        h("button", { class: "linkbtn small", type: "button", onclick: App.pagesAsImages }, icon("picture"), h("span", { text: t("saveImages") })))),
         h("div", { class: "row2" }, save, share)));
     App.dropTarget(view);
     App.screenIn(view);

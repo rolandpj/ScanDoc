@@ -193,6 +193,14 @@
   async function saveFiles(files, zipName, say, zip = !PHONE) {
     files = files.filter(Boolean);
     if (!files.length) return;
+    if (window.ScanDocAndroid && window.ScanDocAndroid.saveToGallery && files.every((f) => /^image\//.test(f.type))) {
+      for (const [i, f] of files.entries()) {
+        if (say) say(i + 1, files.length);
+        const res = window.ScanDocAndroid.saveToGallery(await App.blobToB64(f), f.name, f.type);
+        if (res && res !== "ok" && res !== "pending_permission") throw new Error(res);
+      }
+      return;
+    }
     if (files.length === 1 || !zip) {
       for (const [i, f] of files.entries()) { if (say) say(i + 1, files.length); App.download(f, f.name); await new Promise((r) => setTimeout(r, say && files.length < 4 ? 1200 : 400)); }
       return;
@@ -212,6 +220,7 @@
       }
     } finally { busy(false); }
     await saveFiles(files, docName() + ".zip");
+    if (files.length) toast(t(window.ScanDocAndroid ? "gallerySaved" : "imagesSaved", { n: files.length }), "ok");
   }
   function urls(p) {
     for (const u of [p.view, p.thumb, p.full]) if (u) URL.revokeObjectURL(u);

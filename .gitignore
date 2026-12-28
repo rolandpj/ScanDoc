@@ -3,3 +3,8 @@ node_modules/
 Thumbs.db
 shots/
 .cert/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/ScanDoc.apk
