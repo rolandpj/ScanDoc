@@ -457,6 +457,9 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
 .ocrstate { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .row2 > :only-child, .row2 > [hidden] + * { grid-column: 1 / -1; }
+.row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.row3 .btn.big { padding: 0 10px; gap: 6px; font-size: 15px; }
+@media (max-width: 380px) { .row3 { gap: 6px; } .row3 .btn.big { padding: 0 6px; gap: 4px; font-size: 13px; } .row3 .btn.big svg { width: 17px; height: 17px; } }
 @media (max-height: 640px) { .pgtools .tool small { display: none; } .tool { width: 46px; } .sorthint { display: none !important; } }
 
 /* switch */

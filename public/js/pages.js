@@ -738,8 +738,9 @@
     // sharing is the main way; saving the second
     const share = h("button", { class: "btn big primary", type: "button", onclick: () => App.sharePdf() }, icon("shareSheet"), h("span", { text: t("share") }));
     const save = h("button", { class: "btn big tonal", type: "button", onclick: () => (Upload.active() ? App.uploadPdf() : App.savePdf()) });
+    const saveImg = h("button", { class: "btn big tonal", type: "button", onclick: () => App.saveImagesDirect() }, icon("picture"), h("span", { text: t("saveAsImage") }));
     // with Upload set up it sends the PDF there instead of saving it
-    const saveFace = () => { const up = Upload.active(); save.replaceChildren(icon(up ? "upload" : "download"), h("span", { text: t(up ? "upload" : "save") })); };
+    const saveFace = () => { const up = Upload.active(); save.replaceChildren(icon(up ? "upload" : "download"), h("span", { text: t(up ? "upload" : "saveAsPdf") })); };
     saveFace();
     async function rename() {
       const input = h("input", { class: "input", value: docName(), "aria-label": t("fileName"), autocomplete: "off", enterkeyhint: "done", spellcheck: "false" });
@@ -989,9 +990,8 @@
       h("div", { class: "pgtools" }, tools, look),
       h("div", { class: "stripwrap" }, strip, sortHint),
       h("div", { class: "bottom" }, h("div", { class: "inforow" }, info, h("div", { class: "pdflinks" }, h("button", { class: "linkbtn small", type: "button", onclick: App.previewPdf }, icon("eye"), h("span", { text: t("preview") })),
-        h("button", { class: "linkbtn small", type: "button", onclick: App.printDoc }, icon("print"), h("span", { text: t("print") })),
-        h("button", { class: "linkbtn small", type: "button", onclick: App.pagesAsImages }, icon("picture"), h("span", { text: t("saveImages") })))),
-        h("div", { class: "row2" }, save, share)));
+        h("button", { class: "linkbtn small", type: "button", onclick: App.printDoc }, icon("print"), h("span", { text: t("print") })))),
+        h("div", { class: "row2 row3" }, save, saveImg, share)));
     App.dropTarget(view);
     App.screenIn(view);
     layerOpen(close);
@@ -1018,7 +1018,7 @@
       h("div", { class: "stripwrap" }, h("div", { class: "strip" }, [0, 1, 2].map(() => h("span", { class: "thumb load" }))),
         Store.get("sorted", false) ? null : h("small", { class: "sorthint", text: "\u00a0" })),
       h("div", { class: "bottom" }, h("div", { class: "inforow" }, h("p", { class: "pdfinfo muted" }), h("div", { class: "pdflinks" }, link("eye", "preview"), link("print", "print"))),
-        h("div", { class: "row2" }, btn("tonal", up ? "upload" : "download", up ? "upload" : "save"), btn("primary", "shareSheet", "share"))));
+        h("div", { class: "row2 row3" }, btn("tonal", up ? "upload" : "download", up ? "upload" : "saveAsPdf"), btn("tonal", "picture", "saveAsImage"), btn("primary", "shareSheet", "share"))));
     document.body.append(view);
     return view;
   }
