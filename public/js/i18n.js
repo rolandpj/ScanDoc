@@ -91,6 +91,7 @@
       // corner editor
       cornersHint: "Drag the corners onto the page",
       corner: "Corner {n}",
+      edge: "Side {n}",
       pageFound: "Page found – adjust it if needed",
       pageNotFound: "No page found – drag the corners yourself",
       pageGuessed: "No page found – the whole photo is used; adjust it with “Crop” if needed",
@@ -510,6 +511,7 @@
       morePage: "Nächste Seite aufnehmen",
       cornersHint: "Ecken auf die Seite ziehen",
       corner: "Ecke {n}",
+      edge: "Seite {n}",
       pageFound: "Seite erkannt – bei Bedarf anpassen",
       pageNotFound: "Keine Seite erkannt – Ecken selbst ziehen",
       pageGuessed: "Keine Seite erkannt – ganzes Foto übernommen; bei Bedarf mit „Zuschnitt“ anpassen",

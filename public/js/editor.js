@@ -25,8 +25,9 @@
       const pic = h("canvas", { class: "edpic" });
       const svg = h("svg", { class: "edlines", "aria-hidden": "true" });
       const handles = [0, 1, 2, 3].map((i) => h("div", { class: "edh", "data-i": i, role: "slider", tabindex: "0", "aria-label": t("corner", { n: i + 1 }) }, h("i")));
+      const edgeHandles = [0, 1, 2, 3].map((i) => h("div", { class: "ede", "data-e": i, role: "slider", tabindex: "0", "aria-label": t("edge", { n: i + 1 }) }, h("i")));
       const lens = h("canvas", { class: "edlens", width: 300, height: 300, hidden: true });
-      const stage = h("div", { class: "edstage" }, pic, svg, ...handles, lens);
+      const stage = h("div", { class: "edstage" }, pic, svg, ...edgeHandles, ...handles, lens);
       const hint = h("span", { class: "edhint", role: "status" });
       if (opt.n > 1) hint.classList.add("long");
       const sayHint = (k) => { hint.textContent = (opt.n > 1 ? t("photoOf", { i: opt.i + 1, c: opt.n }) + " · " : "") + t(k); };
@@ -76,6 +77,14 @@
         shade.setAttribute("d", path(photo) + path(pts));
         edge.setAttribute("d", path(pts));
         handles.forEach((el, i) => { el.style.left = pts[i][0] + "px"; el.style.top = pts[i][1] + "px"; });
+        edgeHandles.forEach((el, i) => {
+          const j = (i + 1) % 4, mx = (pts[i][0] + pts[j][0]) / 2, my = (pts[i][1] + pts[j][1]) / 2;
+          const ang = Math.atan2(pts[j][1] - pts[i][1], pts[j][0] - pts[i][0]) * 180 / Math.PI;
+          const px = Math.round((q[i][0] + q[j][0]) / 2 / W * 100), py = Math.round((q[i][1] + q[j][1]) / 2 / H * 100);
+          el.setAttribute("aria-valuenow", px); el.setAttribute("aria-valuetext", px + " % / " + py + " %");
+          el.style.left = mx + "px"; el.style.top = my + "px";
+          el.style.transform = "rotate(" + ang.toFixed(1) + "deg)";
+        });
       }
       function layout(again) {
         const r = stage.getBoundingClientRect();
@@ -84,13 +93,13 @@
         if (!again) home(true); else { const s = V.s / V.fit; home(false); V.s = V.fit * s; clampView(); }
         draw();
       }
-      // the magnifier: the photo around the corner, a cross on it
-      const showLens = (i, cx, cy) => {
+      // the magnifier: the photo around the corner or edge midpoint, a cross on it
+      const showLens = (pt, cx, cy) => {
         const g = lens.getContext("2d"), SZ = 300, z = Math.max(1.5, V.s * 6), [a, b, c, d] = R();
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.fillStyle = "#000"; g.fillRect(0, 0, SZ, SZ);
         g.setTransform(z * a, z * c, z * b, z * d, SZ / 2, SZ / 2);
-        g.translate(-q[i][0], -q[i][1]);
+        g.translate(-pt[0], -pt[1]);
         g.drawImage(bm, 0, 0);
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.strokeStyle = "#ffd60a"; g.lineWidth = 2;
@@ -106,6 +115,14 @@
       // the view, two zoom it; a double tap goes back to the page
       const pts = new Map();
       let drag = null, pinch = null, pan = null, lastTap = 0;
+      const midPt = (e) => { const j = (e + 1) % 4; return [(q[e][0] + q[j][0]) / 2, (q[e][1] + q[j][1]) / 2]; };
+      const clampPt = (x, y) => [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))];
+      const moveEdge = (qa, qb, dx, dy) => {
+        const ex = qb[0] - qa[0], ey = qb[1] - qa[1], len = Math.hypot(ex, ey) || 1;
+        const nx = -ey / len, ny = ex / len, proj = dx * nx + dy * ny;
+        const mx = nx * proj, my = ny * proj;
+        return [clampPt(qa[0] + mx, qa[1] + my), clampPt(qb[0] + mx, qb[1] + my)];
+      };
       stage.addEventListener("pointerdown", (ev) => {
         ev.preventDefault();
         try { stage.setPointerCapture(ev.pointerId); } catch { /* */ }
@@ -114,13 +131,25 @@
           const i = +hd.dataset.i;
           drag = { i, id: ev.pointerId, x: ev.clientX, y: ev.clientY, q: q[i].slice(), el: hd };
           hd.classList.add("on");
-          showLens(i, ev.clientX, ev.clientY);
+          showLens(q[i], ev.clientX, ev.clientY);
+          return;
+        }
+        const ed = ev.target.closest(".ede");
+        if (ed && !drag && !pinch) {
+          const e = +ed.dataset.e, j = (e + 1) % 4;
+          drag = { e, j, id: ev.pointerId, x: ev.clientX, y: ev.clientY, qa: q[e].slice(), qb: q[j].slice(), el: ed };
+          ed.classList.add("on");
+          showLens(midPt(e), ev.clientX, ev.clientY);
           return;
         }
         pts.set(ev.pointerId, [ev.clientX, ev.clientY]);
         if (pts.size === 2) {
           const [a, b] = [...pts.values()];
-          if (drag) { drag.el.classList.remove("on"); q[drag.i] = drag.q; drag = null; lens.hidden = true; }
+          if (drag) {
+            drag.el.classList.remove("on");
+            if (drag.i != null) q[drag.i] = drag.q; else { q[drag.e] = drag.qa; q[drag.j] = drag.qb; }
+            drag = null; lens.hidden = true;
+          }
           pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, s: V.s, c: V.c.slice(), mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
           pan = null;
         } else if (pts.size === 1 && !drag) pan = { x: ev.clientX, y: ev.clientY, c: V.c.slice(), moved: false };
@@ -128,9 +157,16 @@
       stage.addEventListener("pointermove", (ev) => {
         if (drag && ev.pointerId === drag.id) {
           const [dx, dy] = toPhotoDelta(ev.clientX - drag.x, ev.clientY - drag.y);
-          q[drag.i] = [Math.max(0, Math.min(W, drag.q[0] + dx)), Math.max(0, Math.min(H, drag.q[1] + dy))];
-          draw();
-          showLens(drag.i, ev.clientX, ev.clientY);
+          if (drag.i != null) {
+            q[drag.i] = clampPt(drag.q[0] + dx, drag.q[1] + dy);
+            draw();
+            showLens(q[drag.i], ev.clientX, ev.clientY);
+          } else {
+            const [na, nb] = moveEdge(drag.qa, drag.qb, dx, dy);
+            q[drag.e] = na; q[drag.j] = nb;
+            draw();
+            showLens(midPt(drag.e), ev.clientX, ev.clientY);
+          }
           return;
         }
         if (!pts.has(ev.pointerId)) return;
@@ -173,14 +209,21 @@
         V.c = [V.c[0] + before[0] - after[0], V.c[1] + before[1] - after[1]];
         clampView(); draw();
       }, { passive: false });
-      // the keyboard: arrows move the focused corner (Shift: farther)
+      // the keyboard: arrows move the focused corner or side (Shift: farther)
       stage.addEventListener("keydown", (ev) => {
-        const hd = ev.target.closest(".edh");
+        const hd = ev.target.closest(".edh"), ed = ev.target.closest(".ede");
         const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
-        if (!hd || !k) return;
+        if ((!hd && !ed) || !k) return;
         ev.preventDefault();
-        const i = +hd.dataset.i, [dx, dy] = toPhotoDelta(k[0] * (ev.shiftKey ? 20 : 2), k[1] * (ev.shiftKey ? 20 : 2));
-        q[i] = [Math.max(0, Math.min(W, q[i][0] + dx)), Math.max(0, Math.min(H, q[i][1] + dy))];
+        const [dx, dy] = toPhotoDelta(k[0] * (ev.shiftKey ? 20 : 2), k[1] * (ev.shiftKey ? 20 : 2));
+        if (hd) {
+          const i = +hd.dataset.i;
+          q[i] = clampPt(q[i][0] + dx, q[i][1] + dy);
+        } else {
+          const e = +ed.dataset.e, j = (e + 1) % 4;
+          const [na, nb] = moveEdge(q[e], q[j], dx, dy);
+          q[e] = na; q[j] = nb;
+        }
         draw();
       });
       const turn = (dir) => { rot = (rot + dir + 4) % 4; home(true); draw(); };

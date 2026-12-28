@@ -65,14 +65,14 @@
       // within the photo (a little outside is clamped)
       if (q.some(([x, y]) => x < -W * 0.04 || y < -H * 0.04 || x > W * 1.04 || y > H * 1.04)) return no("outside");
       if (!pageShape(q)) return no("shape");
-      if (!brighterInside(q, L, W, H)) return no("step");
+      const bright = brighterInside(q, L, W, H) ? 1.15 : 0.85;
       const s = support(q, ed);
       if (dbg) { dbg.top.push({ q: q.map((p) => p.map((x) => Math.round(x / k))), s }); dbg.top.sort((a, b) => b.s.mean - a.s.mean); dbg.top.length = Math.min(dbg.top.length, 5); }
       const a4 = a4ness(q);
       // a page's side in a shadow or on a light table can be faint: let
       // one side be weak if the shape is that of a page
-      if (s.min < (a4 > 0.9 ? 0.12 : 0.3)) { no("support"); return s; }
-      const score = s.mean * Math.sqrt(polyArea(q) / n) * a4;
+      if (s.min < (a4 > 0.9 ? 0.08 : 0.2)) { no("support"); return s; }
+      const score = s.mean * Math.sqrt(polyArea(q) / n) * a4 * bright;
       if (!best || score > best.score) best = { q, score, s };
       return s;
     };
@@ -105,7 +105,7 @@
       }
     }
     if (dbg) return Object.assign(dbg, { best, k, edges: ed.on.reduce((a, b) => a + b, 0) });
-    if (!best || best.s.mean < 0.5) return null;
+    if (!best || best.s.mean < 0.38) return null;
     const rough = order(best.q.map(([x, y]) => [x / k, y / k]));
     const fine = refine(src, w, h, rough);
     if (fine) return fine;

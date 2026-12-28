@@ -314,6 +314,10 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
 .edh i { width: 22px; height: 22px; border: 3px solid var(--warn); border-radius: 50%; background: rgba(0,0,0,.35); transition: transform .1s; }
 .edh.on i { transform: scale(1.35); background: rgba(255, 214, 10, .35); }
 .edh:focus-visible { outline: 2px solid #fff; }
+.ede { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; display: grid; place-items: center; touch-action: none; border-radius: 50%; cursor: grab; }
+.ede i { width: 26px; height: 8px; border: 2.5px solid var(--warn); border-radius: 99px; background: rgba(0,0,0,.4); transition: transform .1s; }
+.ede.on i { transform: scale(1.25); background: rgba(255, 214, 10, .4); }
+.ede:focus-visible { outline: 2px solid #fff; }
 .edlens { position: absolute; width: 150px; height: 150px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 4px 16px rgba(0,0,0,.6); pointer-events: none; }
 .tools3 { display: flex; justify-content: center; gap: 8px; }
 .tbtn {
